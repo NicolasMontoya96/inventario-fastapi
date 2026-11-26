@@ -40,9 +40,14 @@ class ProductoResponse(ProductoBase):
 class ProductoUpdate(SQLModel):
     nombre: Optional[str] = None
     descripcion: Optional[str] = None
-    precio_compra: Optional[Decimal] = None
-    precio_venta: Optional[Decimal] = None
-    stock: Optional[int] = None
+    # ProductoCreate (vía ProductoBase) sí exigía ge=0 en estos tres campos,
+    # pero este esquema de edición no lo repetía — se podía crear un
+    # producto con stock/precio válido y después editarlo a negativo sin
+    # que el backend lo bloqueara (el formulario del panel sí lo evitaba,
+    # pero cualquier llamada directa al API no).
+    precio_compra: Optional[Decimal] = Field(default=None, ge=Decimal("0.0"))
+    precio_venta: Optional[Decimal] = Field(default=None, ge=Decimal("0.0"))
+    stock: Optional[int] = Field(default=None, ge=0)
     especificaciones: Optional[Dict[str, Any]] = None
     categoria_id: Optional[int] = None
     proveedor_id: Optional[int] = None

@@ -27,7 +27,9 @@ if not SECRET_KEY:
         "valor por defecto porque quedaria expuesto en el repositorio."
     )
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 
+# 8 horas: cubre una jornada completa de trabajo en el panel sin que la
+# sesión expire a mitad de una edición. Antes eran 60 minutos.
+ACCESS_TOKEN_EXPIRE_MINUTES = 480
 
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="autenticacion/login")
