@@ -13,6 +13,10 @@ router = APIRouter(
     tags=["autenticacion"]
 )
 
+# Hash "señuelo" sin contraseña real detrás, solo para que verificar_password
+# tenga algo contra qué comparar cuando el usuario no existe (ver abajo).
+_HASH_SEÑUELO = obtener_password_hash("este_usuario_no_existe_de_verdad")
+
 
 '''
 @router.post("/registro", response_model=UsuarioResponse, status_code=status.HTTP_201_CREATED)
@@ -49,9 +53,17 @@ def login_para_obtener_token(
 ):
     # 1. Buscamos al usuario en la base de datos
     usuario = session.exec(select(Usuario).where(Usuario.username == form_data.username)).first()
-    
-    # 2. Si no existe o la contraseña no coincide, lanzamos error genérico
-    if not usuario or not verificar_password(form_data.password, usuario.password_hash):
+
+    # 2. Si no existe o la contraseña no coincide, lanzamos error genérico.
+    # Antes, cuando el usuario no existía, "not usuario" cortaba por
+    # cortocircuito y nunca se llegaba a calcular el hash bcrypt — lo que en
+    # teoría permite distinguir "usuario no existe" de "contraseña
+    # incorrecta" por el tiempo de respuesta (más rápido cuando no existe).
+    # Comparamos siempre contra un hash, real o señuelo, para que ambos
+    # casos tomen aproximadamente el mismo tiempo.
+    hash_a_comparar = usuario.password_hash if usuario else _HASH_SEÑUELO
+    contraseña_valida = verificar_password(form_data.password, hash_a_comparar)
+    if not usuario or not contraseña_valida:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Usuario o contraseña incorrectos",

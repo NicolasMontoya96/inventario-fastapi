@@ -1,10 +1,11 @@
-from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Request
 from auth.auth import obtener_usuario_actual
 from sqlmodel import Session, select
 from db.models import Producto, Proveedor, Categoria, Compra, DetalleCompra  # MODIFICADO: Añadidas Compra y DetalleCompra
 from db.schemas.productoSchema import ProductoCreate, ProductoResponse, ProductoUpdate, ProductoList, ProductoBase, ProductoCatalogoPublico
 from db.database import get_session
 from datetime import datetime  # MODIFICADO: Añadido para estampar la hora local de la compra
+from limiter import limiter
 
 import cloudinary
 import cloudinary.uploader
@@ -36,7 +37,8 @@ def productos(session: Session = Depends(get_session)):
 # se registran: si "/{id}" quedara primero, "tienda" se interpretaría como
 # un intento de id numérico y nunca llegaría aquí.
 @router.get("/tienda", response_model=list[ProductoCatalogoPublico])
-def catalogo_tienda(session: Session = Depends(get_session)):
+@limiter.limit("60/minute")
+def catalogo_tienda(request: Request, session: Session = Depends(get_session)):
     return session.exec(
         select(Producto).where(
             Producto.activo == True,
@@ -46,7 +48,8 @@ def catalogo_tienda(session: Session = Depends(get_session)):
 
 
 @router.get("/tienda/{id}", response_model=ProductoCatalogoPublico)
-def producto_tienda(id: int, session: Session = Depends(get_session)):
+@limiter.limit("60/minute")
+def producto_tienda(request: Request, id: int, session: Session = Depends(get_session)):
     db_producto = session.get(Producto, id)
     if not db_producto or not db_producto.activo or not db_producto.publicado_en_tienda:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
@@ -67,7 +70,14 @@ def create_producto(producto: ProductoCreate, session: Session= Depends(get_sess
     db_proveedor = session.get(Proveedor, producto.proveedor_id)
     if not db_proveedor:
        raise HTTPException(status_code=404, detail="Proveedor no encontrado")
-    
+
+    # Antes solo se validaba proveedor_id; una categoria_id inválida pasaba
+    # de largo hasta el INSERT y reventaba con un IntegrityError crudo (500)
+    # en vez de un 404 claro — igual que ya se valida en actualizar_producto.
+    db_categoria = session.get(Categoria, producto.categoria_id)
+    if not db_categoria:
+        raise HTTPException(status_code=404, detail="Categoría no encontrada")
+
     # 1. Validamos y guardamos el producto en la base de datos
     db_producto = Producto.model_validate(producto)
     session.add(db_producto)

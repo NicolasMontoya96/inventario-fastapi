@@ -598,6 +598,7 @@ async def webhook_wompi(request: Request, session: Session = Depends(get_session
     transaccion = payload.get("data", {}).get("transaction", {})
     referencia = transaccion.get("reference")
     estado_wompi = transaccion.get("status")  # APPROVED | DECLINED | ERROR | VOIDED
+    transaccion_id = transaccion.get("id")
 
     pedido = session.exec(
         select(PedidoWeb).where(PedidoWeb.referencia_pago == referencia)
@@ -605,22 +606,78 @@ async def webhook_wompi(request: Request, session: Session = Depends(get_session
     if not pedido:
         return {"ok": True}  # evento de un pedido que no conocemos, se ignora
 
-    # Idempotencia: si Wompi reenvía el mismo evento, no se procesa dos veces
-    if pedido.estado != "pendiente":
+    # Una vez pagado, el pedido queda final: si llega después un evento con
+    # otro estado para la misma referencia (reenvío, o un segundo intento
+    # de pago en el mismo widget tras el que ya se aprobó), no se toca.
+    if pedido.estado == "pagado":
         return {"ok": True}
 
-    pedido.transaccion_wompi_id = transaccion.get("id")
+    # Idempotencia real: antes se decidía solo con "estado != 'pendiente'",
+    # lo que además de ignorar reenvíos del MISMO evento (lo esperado)
+    # también bloqueaba un reintento legítimo — si un primer intento de
+    # pago fallaba (el pedido quedaba "fallido") y el cliente pagaba de
+    # nuevo con la misma referencia (el widget de Wompi permite reintentar
+    # con otra tarjeta sin cerrar), la aprobación real de ese segundo
+    # intento se ignoraba en silencio. Ahora solo se ignora si es
+    # literalmente la misma transacción de Wompi ya procesada.
+    if transaccion_id and pedido.transaccion_wompi_id == transaccion_id:
+        return {"ok": True}
+
+    # El checksum ya prueba que el payload viene de Wompi, pero no que el
+    # monto aprobado sea el que nosotros facturamos. Si no coincide, no
+    # marcamos el pedido como pagado con una cifra distinta a la real.
+    monto_centavos_esperado = int((pedido.total_pedido * 100).to_integral_value())
+    if estado_wompi == "APPROVED" and transaccion.get("amount_in_cents") != monto_centavos_esperado:
+        print(
+            f"Alerta del Sistema: webhook APPROVED para {referencia} con monto "
+            f"{transaccion.get('amount_in_cents')} distinto al facturado "
+            f"{monto_centavos_esperado} — se ignora, requiere revisión manual."
+        )
+        return {"ok": True}
+
+    stock_ya_liberado = pedido.estado == "fallido"
+    pedido.transaccion_wompi_id = transaccion_id
 
     if estado_wompi == "APPROVED":
+        if stock_ya_liberado:
+            # Este pedido ya había fallado antes y su stock reservado se
+            # devolvió al inventario general — un reintento posterior que
+            # sí se aprueba necesita volver a apartar ese stock, con la
+            # misma reserva atómica que al crear el pedido (puede que ya
+            # no haya suficiente si alguien más lo compró mientras tanto).
+            stock_insuficiente = []
+            for detalle in pedido.detalles:
+                resultado = session.exec(
+                    update(Producto)
+                    .where(Producto.id == detalle.producto_id, Producto.stock >= detalle.cantidad)
+                    .values(stock=Producto.stock - detalle.cantidad)
+                )
+                if resultado.rowcount == 0:
+                    stock_insuficiente.append(detalle.nombre_producto)
+            if stock_insuficiente:
+                # El cliente sí pagó — no podemos simplemente ignorar el
+                # pago, pero no hay stock para honrarlo automáticamente.
+                # Queda igual que un pago aprobado normal (no se pierde el
+                # dinero de vista) y se deja constancia para reconciliar
+                # el stock a mano, en vez de arriesgar una venta duplicada
+                # silenciosa.
+                print(
+                    f"Alerta del Sistema: pedido {referencia} aprobado en un "
+                    f"reintento pero sin stock suficiente para: "
+                    f"{', '.join(stock_insuficiente)} — revisar manualmente."
+                )
         pedido.estado = "pagado"
     else:
         pedido.estado = "fallido"
-        # el pago no se completó: devolvemos el stock reservado
-        for detalle in pedido.detalles:
-            db_producto = session.get(Producto, detalle.producto_id)
-            if db_producto:
-                db_producto.stock += detalle.cantidad
-                session.add(db_producto)
+        # Solo devolvemos stock si este pedido no había fallado antes —
+        # un segundo evento de fallo sobre el mismo pedido no debe
+        # devolver stock que el primer fallo ya devolvió.
+        if not stock_ya_liberado:
+            for detalle in pedido.detalles:
+                db_producto = session.get(Producto, detalle.producto_id)
+                if db_producto:
+                    db_producto.stock += detalle.cantidad
+                    session.add(db_producto)
 
     session.add(pedido)
     session.commit()

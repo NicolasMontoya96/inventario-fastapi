@@ -3,14 +3,16 @@ from decimal import Decimal
 from datetime import datetime
 from pydantic import model_validator
 from db.models import DetalleCompra
-from sqlmodel import SQLModel
-from .proveedorSchema import ProveedorCreate 
+from sqlmodel import SQLModel, Field
+from .proveedorSchema import ProveedorCreate
 
 # 1. LA PIEZA PEQUEÑA (Los productos que entran)
 class DetalleCompraCreate(SQLModel):
     producto_id: int
-    cantidad: int
-    precio_compra: Decimal
+    # gt=0: una cantidad negativa hacía que "stock += cantidad" en
+    # realidad RESTARA stock — una "compra" que descontaba inventario.
+    cantidad: int = Field(gt=0)
+    precio_compra: Decimal = Field(ge=Decimal("0.0"))
 
 # 2. LA CAJA GRANDE (El encabezado híbrido)
 class CompraCreate(SQLModel):

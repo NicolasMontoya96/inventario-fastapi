@@ -30,4 +30,7 @@ class ClienteUpdate(SQLModel):
 
 class AbonoCreate(SQLModel):
     cliente_id: int
-    monto_pagado: Decimal
+    # gt=0: un monto negativo pasaba la única validación existente
+    # ("monto_pagado > saldo_deuda") y luego "saldo_deuda -= monto_pagado"
+    # en realidad AUMENTABA la deuda del cliente en vez de reducirla.
+    monto_pagado: Decimal = Field(gt=Decimal("0.0"))

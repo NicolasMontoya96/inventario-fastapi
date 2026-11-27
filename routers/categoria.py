@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from auth.auth import obtener_usuario_actual
 from sqlmodel import Session, select
 from sqlalchemy.exc import IntegrityError
@@ -6,6 +6,7 @@ from db.database import get_session
 from db.models import Categoria
 from db.schemas.categoriaSchema import CategoriaCreate, CategoriaResponse, CategoriaUpdate
 from auth.auth import obtener_usuario_actual
+from limiter import limiter
 
 router = APIRouter(
     prefix="/categorias",
@@ -13,7 +14,8 @@ router = APIRouter(
 )
 
 @router.get("/", response_model=list[CategoriaResponse])
-def listar_categorias(session: Session = Depends(get_session)):
+@limiter.limit("60/minute")
+def listar_categorias(request: Request, session: Session = Depends(get_session)):
     return session.exec(select(Categoria)).all()
 
 

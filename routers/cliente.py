@@ -245,7 +245,7 @@ def descargar_excel_cliente(id: int, session: Session = Depends(get_session)):
     return StreamingResponse(
         stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=Establishment_Cuenta_{db_cliente.nombre}.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename=Estado_Cuenta_{db_cliente.nombre}.xlsx"}
     )
 
 
@@ -349,7 +349,9 @@ def descargar_pdf_cliente(id: int, session: Session = Depends(get_session)):
 # ===============================================================================
 @router.get("/global/inventario-excel")
 def excel_valorizacion_inventario(session: Session = Depends(get_session)):
-    productos = session.exec(select(Producto)).all()
+    # Solo productos activos: uno "eliminado" (soft-delete) no debe seguir
+    # sumando a la valorización total que ve el dueño del negocio.
+    productos = session.exec(select(Producto).where(Producto.activo == True)).all()
     categorias = session.exec(select(Categoria)).all()
     mapa_cat = {c.id: c.nombre for c in categorias}
 
@@ -440,7 +442,9 @@ def excel_valorizacion_inventario(session: Session = Depends(get_session)):
 # ===============================================================================
 @router.get("/global/inventario-pdf")
 def pdf_valorizacion_inventario(session: Session = Depends(get_session)):
-    productos = session.exec(select(Producto)).all()
+    # Solo productos activos: uno "eliminado" (soft-delete) no debe seguir
+    # sumando a la valorización total que ve el dueño del negocio.
+    productos = session.exec(select(Producto).where(Producto.activo == True)).all()
     categorias = session.exec(select(Categoria)).all()
     mapa_cat = {c.id: c.nombre for c in categorias}
 
